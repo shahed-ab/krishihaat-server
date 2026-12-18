@@ -1,0 +1,38 @@
+import express from 'express';
+import cors from 'cors';
+import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+
+const app = express();
+
+const getAllowedOrigins = () =>
+  (process.env.CLIENT_URL || '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || getAllowedOrigins().includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    credentials: true,
+  })
+);
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+app.get('/', (req, res) => {
+  res.json({ status: 'ok', message: 'KrishiHaat API is running' });
+});
+
+const apiRouter = express.Router();
+app.use('/api', apiRouter);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+export default app;
