@@ -3,6 +3,7 @@ import { Order, ORDER_STATUSES } from './order.model.js';
 import { Batch } from '../batch/batch.model.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { generateTranId } from '../../utils/tranId.js';
+import { createCheckoutSession } from '../payment/payment.service.js';
 
 export function serializeOrder(doc) {
   return {
@@ -95,7 +96,25 @@ export async function createOrder(buyer, input = {}) {
     tranId: generateTranId(),
   });
 
-  return serializeOrder(order.toObject());
+  let gatewayUrl;
+  try {
+    gatewayUrl = await createCheckoutSession(order);
+  } catch (err) {
+    order.status = 'failed';
+    await order.save();
+    throw new ApiError(
+      502,
+      err instanceof Error
+        ? `Payment gateway error: ${err.message}`
+        : 'Unable to initialize payment session.'
+    );
+  }
+
+  return {
+    orderId: order._id.toString(),
+    tranId: order.tranId,
+    gatewayUrl,
+  };
 }
 
 export async function listMyOrders(buyerEmail, status) {
