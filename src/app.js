@@ -7,6 +7,7 @@ import batchRouter from './modules/batch/batch.route.js';
 import operatorRouter from './modules/operator/operator.route.js';
 import orderRouter from './modules/order/order.route.js';
 import paymentRouter from './modules/payment/payment.route.js';
+import adminRouter from './modules/admin/admin.route.js';
 
 const app = express();
 
@@ -42,6 +43,7 @@ apiRouter.use(batchRouter);
 apiRouter.use(operatorRouter);
 apiRouter.use(orderRouter);
 apiRouter.use(paymentRouter);
+apiRouter.use(adminRouter);
 app.use('/api', apiRouter);
 
 app.use(notFoundHandler);
