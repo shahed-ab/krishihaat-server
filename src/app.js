@@ -15,13 +15,14 @@ const app = express();
 const getAllowedOrigins = () =>
   (process.env.CLIENT_URL || '')
     .split(',')
-    .map((url) => url.trim())
+    .map((url) => url.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || getAllowedOrigins().includes(origin)) {
+      const normalized = origin ? origin.replace(/\/+$/, '') : '';
+      if (!origin || getAllowedOrigins().includes(normalized)) {
         return callback(null, true);
       }
       return callback(null, false);
