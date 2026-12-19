@@ -30,7 +30,7 @@ export async function createOrder(buyer, input = {}) {
 
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
-  if (new Date(batch.harvestDate) < today) {
+  if (new Date(batch.harvestDate) <= today) {
     throw new ApiError(400, 'The harvest date for this batch has already passed.');
   }
 

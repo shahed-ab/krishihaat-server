@@ -7,6 +7,7 @@ import batchRouter from './modules/batch/batch.route.js';
 import operatorRouter from './modules/operator/operator.route.js';
 import orderRouter from './modules/order/order.route.js';
 import paymentRouter from './modules/payment/payment.route.js';
+import { stripeWebhookCallback } from './modules/payment/payment.controller.js';
 import adminRouter from './modules/admin/admin.route.js';
 import aiRouter from './modules/ai/ai.route.js';
 
@@ -29,6 +30,13 @@ app.use(
     },
     credentials: true,
   })
+);
+
+// Stripe webhooks require the raw request body for signature verification.
+app.post(
+  '/api/payment/webhook',
+  express.raw({ type: 'application/json' }),
+  stripeWebhookCallback
 );
 
 app.use(express.json());

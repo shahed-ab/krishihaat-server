@@ -22,6 +22,7 @@ Configure these in `server/.env` locally (see `.env.example`) and in Vercel Proj
 | `AUTH_ISSUER` | Optional JWT issuer check |
 | `SERVER_URL` | Public server URL used to build Stripe callback URLs |
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_...` for sandbox) |
+| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret (`whsec_...`) for `POST /api/payment/webhook` |
 | `GEMINI_API_KEY` | Google Gemini API key |
 | `GEMINI_MODEL` | Comma-separated Gemini Flash fallback model list (e.g. `gemini-3.5-flash-lite,gemini-3.5-flash,gemini-3.8-flash,gemini-3.1-flash-lite`) |
 
@@ -69,6 +70,15 @@ Configure these in `server/.env` locally (see `.env.example`) and in Vercel Proj
 - `GET /api/payment/success` — Verifies Stripe Checkout session, atomically decrements batch stock (`findOneAndUpdate`), marks order confirmed/paid (or cancelled/`refund_pending` on race sell-out), saves payment record, redirects to client
 - `GET /api/payment/fail` — Marks pending order failed, records `FAILED` payment, redirects to client
 - `GET /api/payment/cancel` — Marks pending order failed, records `CANCELLED` payment, redirects to client
+- `POST /api/payment/webhook` — Raw-body Stripe webhook (`checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_failed`) with signature verification
+
+## Stripe Test Card (Sandbox)
+| Field | Value |
+| --- | --- |
+| Card number | `4242 4242 4242 4242` |
+| Expiry | Any future date (e.g. `12/34`) |
+| CVC | Any 3 digits (e.g. `424`) |
+| ZIP / Name | Any value |
 
 ## AI Feature
 Uses `@google/genai` with a strict KrishiHaat system instruction (BDT pricing, crops, seasons, storage tips, recipes, polite off-topic refusal, and grounded batch recommendations). Supports automatic fallback across multiple Flash models listed in `GEMINI_MODEL`.

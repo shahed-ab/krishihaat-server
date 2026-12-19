@@ -20,16 +20,38 @@ export function getStripe() {
 }
 
 function getServerUrl() {
-  const raw = process.env.SERVER_URL || `http://localhost:${process.env.PORT || 5000}`;
+  const raw = (process.env.SERVER_URL || '').trim();
+  if (!raw) {
+    throw new ApiError(500, 'SERVER_URL is not configured.');
+  }
   return raw.replace(/\/+$/, '');
 }
 
 export function getMainClientUrl() {
-  const first = (process.env.CLIENT_URL || 'http://localhost:3000')
+  const first = (process.env.CLIENT_URL || '')
     .split(',')
     .map((u) => u.trim())
     .filter(Boolean)[0];
-  return (first || 'http://localhost:3000').replace(/\/+$/, '');
+  if (!first) {
+    throw new ApiError(500, 'CLIENT_URL is not configured.');
+  }
+  return first.replace(/\/+$/, '');
+}
+
+function extractCardType(session) {
+  const paymentIntent = session?.payment_intent;
+  const brand =
+    paymentIntent &&
+    typeof paymentIntent === 'object' &&
+    paymentIntent.payment_method &&
+    typeof paymentIntent.payment_method === 'object'
+      ? paymentIntent.payment_method.card?.brand
+      : null;
+  if (typeof brand === 'string' && brand.trim()) {
+    const cleaned = brand.trim();
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return 'Stripe';
 }
 
 function serializePayment(doc) {
@@ -101,6 +123,84 @@ async function recordFailedOrCancelledPayment(order, status) {
   });
 }
 
+async function finalizePaidSession(order, session) {
+  const expectedAmount = Math.round(order.totalAmount * 100);
+  const currency = typeof session?.currency === 'string' ? session.currency.toLowerCase() : '';
+  const metadataOrderId = session?.metadata?.orderId;
+  const isValid =
+    session?.payment_status === 'paid' &&
+    session?.metadata?.tranId === order.tranId &&
+    (!metadataOrderId || metadataOrderId === order._id.toString()) &&
+    (!currency || currency === 'bdt') &&
+    session?.amount_total === expectedAmount;
+
+  if (!isValid) {
+    const claimedFail = await Order.findOneAndUpdate(
+      { _id: order._id, status: 'pending' },
+      { $set: { status: 'failed' } },
+      { new: true }
+    );
+    if (claimedFail) {
+      await recordFailedOrCancelledPayment(claimedFail, 'FAILED');
+    }
+    return { valid: false, refundPending: false };
+  }
+
+  // Atomically claim the pending order so concurrent callbacks/webhooks cannot double-decrement stock.
+  const claimedOrder = await Order.findOneAndUpdate(
+    { _id: order._id, status: 'pending' },
+    { $set: { status: 'confirmed', paymentStatus: 'paid' } },
+    { new: true }
+  );
+
+  if (!claimedOrder) {
+    const latest = await Order.findById(order._id).lean();
+    return {
+      valid: true,
+      refundPending: latest?.paymentStatus === 'refund_pending',
+    };
+  }
+
+  const updatedBatch = await Batch.findOneAndUpdate(
+    {
+      _id: order.batchId,
+      status: 'open',
+      availableKg: { $gte: order.quantityKg },
+    },
+    { $inc: { availableKg: -order.quantityKg } },
+    { new: true }
+  );
+
+  const valId =
+    typeof session.payment_intent === 'string'
+      ? session.payment_intent
+      : session.payment_intent?.id || session.id;
+
+  await Payment.create({
+    orderId: order._id,
+    batchId: order.batchId,
+    tranId: order.tranId,
+    valId,
+    amount: order.totalAmount,
+    currency: 'BDT',
+    status: 'VALID',
+    cardType: extractCardType(session),
+    buyerEmail: order.buyerEmail,
+    operatorEmail: order.operatorEmail,
+    cropName: order.cropName,
+  });
+
+  if (!updatedBatch) {
+    await Order.updateOne(
+      { _id: order._id },
+      { $set: { status: 'cancelled', paymentStatus: 'refund_pending' } }
+    );
+    return { valid: true, refundPending: true };
+  }
+
+  return { valid: true, refundPending: false };
+}
+
 export async function handlePaymentSuccess({ sessionId, tranId }) {
   const clientUrl = getMainClientUrl();
   const safeTranId = String(tranId || '').trim();
@@ -136,7 +236,9 @@ export async function handlePaymentSuccess({ sessionId, tranId }) {
   let session;
   try {
     const stripe = getStripe();
-    session = await stripe.checkout.sessions.retrieve(String(sessionId));
+    session = await stripe.checkout.sessions.retrieve(String(sessionId), {
+      expand: ['payment_intent.payment_method'],
+    });
   } catch {
     const claimedFail = await Order.findOneAndUpdate(
       { _id: order._id, status: 'pending' },
@@ -149,73 +251,70 @@ export async function handlePaymentSuccess({ sessionId, tranId }) {
     return failRedirect;
   }
 
-  const expectedAmount = Math.round(order.totalAmount * 100);
-  const isValid =
-    session?.payment_status === 'paid' &&
-    session?.metadata?.tranId === order.tranId &&
-    session?.amount_total === expectedAmount;
-
-  if (!isValid) {
-    const claimedFail = await Order.findOneAndUpdate(
-      { _id: order._id, status: 'pending' },
-      { $set: { status: 'failed' } },
-      { new: true }
-    );
-    if (claimedFail) {
-      await recordFailedOrCancelledPayment(claimedFail, 'FAILED');
-    }
+  const result = await finalizePaidSession(order, session);
+  if (!result.valid) {
     return failRedirect;
   }
 
-  // Atomically claim the pending order so concurrent callbacks cannot double-decrement stock.
-  const claimedOrder = await Order.findOneAndUpdate(
-    { _id: order._id, status: 'pending' },
-    { $set: { status: 'confirmed', paymentStatus: 'paid' } },
-    { new: true }
-  );
+  const refundFlag = result.refundPending ? '&refund=1' : '';
+  return `${clientUrl}/payment/success?tranId=${encodeURIComponent(order.tranId)}${refundFlag}`;
+}
 
-  if (!claimedOrder) {
-    const latest = await Order.findById(order._id).lean();
-    const refundFlag = latest?.paymentStatus === 'refund_pending' ? '&refund=1' : '';
-    return `${clientUrl}/payment/success?tranId=${encodeURIComponent(order.tranId)}${refundFlag}`;
+export async function handleStripeWebhook(rawBody, signature) {
+  const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+  if (!webhookSecret) {
+    throw new ApiError(500, 'STRIPE_WEBHOOK_SECRET is not configured.');
+  }
+  if (!signature) {
+    throw new ApiError(400, 'Missing Stripe signature header.');
   }
 
-  const updatedBatch = await Batch.findOneAndUpdate(
-    {
-      _id: order.batchId,
-      status: 'open',
-      availableKg: { $gte: order.quantityKg },
-    },
-    { $inc: { availableKg: -order.quantityKg } },
-    { new: true }
-  );
-
-  const valId =
-    typeof session.payment_intent === 'string' ? session.payment_intent : session.id;
-
-  await Payment.create({
-    orderId: order._id,
-    batchId: order.batchId,
-    tranId: order.tranId,
-    valId,
-    amount: order.totalAmount,
-    currency: 'BDT',
-    status: 'VALID',
-    cardType: 'Stripe',
-    buyerEmail: order.buyerEmail,
-    operatorEmail: order.operatorEmail,
-    cropName: order.cropName,
-  });
-
-  if (!updatedBatch) {
-    await Order.updateOne(
-      { _id: order._id },
-      { $set: { status: 'cancelled', paymentStatus: 'refund_pending' } }
+  const stripe = getStripe();
+  let event;
+  try {
+    event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+  } catch (err) {
+    throw new ApiError(
+      400,
+      err instanceof Error ? `Invalid webhook signature: ${err.message}` : 'Invalid webhook signature.'
     );
-    return `${clientUrl}/payment/success?tranId=${encodeURIComponent(order.tranId)}&refund=1`;
   }
 
-  return `${clientUrl}/payment/success?tranId=${encodeURIComponent(order.tranId)}`;
+  const sessionObj = event.data?.object;
+  const tranId = String(sessionObj?.metadata?.tranId || '').trim();
+  if (!tranId) {
+    return { received: true };
+  }
+
+  if (event.type === 'checkout.session.completed') {
+    const order = await Order.findOne({ tranId });
+    if (order && order.status === 'pending') {
+      let fullSession = sessionObj;
+      try {
+        fullSession = await stripe.checkout.sessions.retrieve(sessionObj.id, {
+          expand: ['payment_intent.payment_method'],
+        });
+      } catch {
+        // Fall back to webhook event session payload
+      }
+      await finalizePaidSession(order, fullSession);
+    }
+  } else if (
+    event.type === 'checkout.session.expired' ||
+    event.type === 'checkout.session.async_payment_failed'
+  ) {
+    const outcome = event.type === 'checkout.session.expired' ? 'CANCELLED' : 'FAILED';
+    const claimed = await Order.findOneAndUpdate(
+      { tranId, status: 'pending' },
+      { $set: { status: 'failed' } },
+      { new: true }
+    );
+    if (claimed) {
+      await recordFailedOrCancelledPayment(claimed, outcome);
+    }
+  }
+
+  return { received: true };
 }
 
 export async function handlePaymentFailOrCancel({ tranId, batchId, outcome }) {
