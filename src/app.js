@@ -8,6 +8,7 @@ import operatorRouter from './modules/operator/operator.route.js';
 import orderRouter from './modules/order/order.route.js';
 import paymentRouter from './modules/payment/payment.route.js';
 import adminRouter from './modules/admin/admin.route.js';
+import aiRouter from './modules/ai/ai.route.js';
 
 const app = express();
 
@@ -44,6 +45,7 @@ apiRouter.use(operatorRouter);
 apiRouter.use(orderRouter);
 apiRouter.use(paymentRouter);
 apiRouter.use(adminRouter);
+apiRouter.use(aiRouter);
 app.use('/api', apiRouter);
 
 app.use(notFoundHandler);
