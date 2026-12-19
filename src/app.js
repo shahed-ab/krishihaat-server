@@ -5,6 +5,7 @@ import userRouter from './modules/user/user.route.js';
 import cropRouter from './modules/crop/crop.route.js';
 import batchRouter from './modules/batch/batch.route.js';
 import operatorRouter from './modules/operator/operator.route.js';
+import orderRouter from './modules/order/order.route.js';
 
 const app = express();
 
@@ -38,6 +39,7 @@ apiRouter.use(userRouter);
 apiRouter.use(cropRouter);
 apiRouter.use(batchRouter);
 apiRouter.use(operatorRouter);
+apiRouter.use(orderRouter);
 app.use('/api', apiRouter);
 
 app.use(notFoundHandler);
