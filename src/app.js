@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
 import userRouter from './modules/user/user.route.js';
+import cropRouter from './modules/crop/crop.route.js';
 
 const app = express();
 
@@ -32,6 +33,7 @@ app.get('/', (req, res) => {
 
 const apiRouter = express.Router();
 apiRouter.use(userRouter);
+apiRouter.use(cropRouter);
 app.use('/api', apiRouter);
 
 app.use(notFoundHandler);
